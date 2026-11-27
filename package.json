@@ -1,0 +1,16 @@
+{
+  "name": "elvra-oss",
+  "private": true,
+  "type": "module",
+  "workspaces": ["contracts", "verifier", "examples"],
+  "scripts": {
+    "test": "npm test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "engines": { "node": ">=22" },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  },
+  "license": "MIT"
+}

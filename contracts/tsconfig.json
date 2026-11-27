@@ -1,0 +1,1 @@
+{ "extends": "../tsconfig.base.json", "compilerOptions": { "allowImportingTsExtensions": false }, "include": ["hardhat.config.ts", "test", "scripts"] }

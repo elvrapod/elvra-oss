@@ -1,0 +1,71 @@
+/**
+ * Deploy ElvraVault (and, on a dev chain, a MockUSDG test token).
+ *
+ *   Local:   npx hardhat run scripts/deploy.ts --network localhost
+ *   Testnet: USDG_ADDRESS=0x… TREASURY=0x… npx hardhat run scripts/deploy.ts --network testnet
+ *
+ * Writes deployments/<network>.json and prints the env lines the backend needs.
+ */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { network } from "hardhat";
+import { getAddress, parseEther, parseUnits } from "viem";
+
+const conn = await network.create();
+const { viem, networkName } = conn;
+const pub = await viem.getPublicClient();
+const [deployer, ...others] = await viem.getWalletClients();
+const chainId = await pub.getChainId();
+const isDev = chainId === 31337;
+
+let usdg = process.env.USDG_ADDRESS ? getAddress(process.env.USDG_ADDRESS) : undefined;
+if (!usdg) {
+  if (!isDev) throw new Error("Set USDG_ADDRESS for a non-dev network. MockUSDG is only deployed on a dev chain.");
+  const mock = await viem.deployContract("MockUSDG");
+  usdg = mock.address;
+  // fund the dev accounts and any wallets listed in FUND_WALLETS with test USDG
+  const fund = [...others.slice(0, 3).map((w) => w.account.address), ...(process.env.FUND_WALLETS ?? "").split(",").filter(Boolean)];
+  for (const a of fund) await mock.write.mint([getAddress(a), parseUnits("10000", 6)]);
+  console.log(`MockUSDG ${usdg} · funded ${fund.length} wallets with 10,000 test USDG`);
+}
+
+const vault = await viem.deployContract("ElvraVault", [deployer.account.address]);
+await vault.write.configureToken([usdg, true, parseUnits("5", 6), parseUnits("1000", 6)]);
+
+// the backend's hot wallet seals receipts and pays withdrawals (capped per day onchain)
+const operator = process.env.RELAYER_ADDRESS ? getAddress(process.env.RELAYER_ADDRESS) : deployer.account.address;
+const payoutLimit = parseUnits(process.env.PAYOUT_LIMIT_USDG ?? "2000", 6);
+await vault.write.setOperator([operator]);
+await vault.write.setPayoutLimit([usdg, payoutLimit]);
+const registry = await viem.deployContract("ReceiptRegistry", [deployer.account.address, operator]);
+
+// $ELVRA: fixed supply to the treasury. On a dev chain also a mock price feed and test balances.
+let elvra = process.env.ELVRA_ADDRESS ? getAddress(process.env.ELVRA_ADDRESS) : undefined;
+let priceFeed = process.env.ELVRA_PRICE_FEED ? getAddress(process.env.ELVRA_PRICE_FEED) : undefined;
+if (!elvra) {
+  if (!isDev && !process.env.DEPLOY_ELVRA_TOKEN) throw new Error("Refusing to deploy $ELVRA on a public network without DEPLOY_ELVRA_TOKEN=1 (a token launch is a decision, not a side effect).");
+  const treasury = process.env.TREASURY ? getAddress(process.env.TREASURY) : deployer.account.address;
+  const token = await viem.deployContract("ElvraToken", [treasury, parseEther(process.env.ELVRA_SUPPLY ?? "1000000000")]);
+  elvra = token.address;
+  if (isDev) {
+    const fund = [...others.slice(0, 3).map((w) => w.account.address), ...(process.env.FUND_WALLETS ?? "").split(",").filter(Boolean)];
+    for (const a of fund) await token.write.transfer([getAddress(a), parseEther("50000")]);
+    console.log(`ElvraToken ${elvra} · funded ${fund.length} dev wallets with 50,000 $ELVRA`);
+  }
+}
+if (!priceFeed) {
+  if (!isDev) throw new Error("Set ELVRA_PRICE_FEED to a real price oracle for a non-dev network.");
+  const feed = await viem.deployContract("MockPriceFeed", [8, BigInt(Math.round(Number(process.env.ELVRA_PRICE_USD ?? "0.042") * 1e8))]);
+  priceFeed = feed.address;
+}
+await vault.write.configureToken([elvra, true, parseEther("100"), parseEther("100000")]);
+await vault.write.setPayoutLimit([elvra, parseEther(process.env.ELVRA_PAYOUT_LIMIT ?? "1000000")]);
+await vault.write.setBurnLimit([elvra, parseEther(process.env.ELVRA_BURN_LIMIT ?? "1000000")]);
+const startBlock = await pub.getBlockNumber();
+
+const out = { network: networkName, chainId, vault: vault.address, usdg, usdgDecimals: 6, registry: registry.address, elvra, priceFeed, operator, payoutLimit: payoutLimit.toString(), startBlock: startBlock.toString(), deployer: deployer.account.address, at: new Date().toISOString() };
+mkdirSync(new URL("../deployments/", import.meta.url), { recursive: true });
+writeFileSync(new URL(`../deployments/${networkName}.json`, import.meta.url), JSON.stringify(out, null, 2));
+
+console.log(`\nElvraVault ${vault.address} (chain ${chainId}, block ${startBlock})\n\nBackend env:\n`);
+console.log(`CHAIN_ID=${chainId}\nCHAIN_RPC_URL=${isDev ? "http://127.0.0.1:8545" : "<your RPC URL>"}\nVAULT_ADDRESS=${vault.address}\nVAULT_START_BLOCK=${startBlock}\nUSDG_ADDRESS=${usdg}\nUSDG_DECIMALS=6\nRECEIPT_REGISTRY_ADDRESS=${registry.address}\nELVRA_ADDRESS=${elvra}\nELVRA_PRICE_FEED=${priceFeed}`);
+console.log(`\nOperator (sealer + payouts): ${operator}${process.env.RELAYER_ADDRESS ? "" : " (the deployer: set RELAYER_ADDRESS to your relayer)"} · payout limit ${process.env.PAYOUT_LIMIT_USDG ?? "2000"} USDG/day`);

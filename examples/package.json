@@ -1,0 +1,18 @@
+{
+  "name": "examples",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "x402": "tsx x402-agent.ts",
+    "mcp": "tsx mcp-agent.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "viem": "^2.58.8"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15"
+  }
+}
