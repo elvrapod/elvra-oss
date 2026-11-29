@@ -6,7 +6,7 @@ This repository holds the parts of Elvra that you should not have to take on tru
 
 | Folder | What it is |
 |---|---|
-| [`contracts/`](contracts) | The smart contracts that hold deposits, seal usage receipts and define the $ELVRA token, with their tests. |
+| [`contracts/`](contracts) | The smart contracts that hold deposits, seal usage receipts, define the $ELVRA token and run the flywheel (usage rebates and burns), with their tests. |
 | [`verifier/`](verifier) | A dependency-free browser script that checks any Elvra receipt against the root sealed onchain, plus tests that pin it to the reference implementation. |
 | [`examples/`](examples) | Two agents: one pays per request with x402, one drives Elvra over MCP with an API key. |
 
@@ -17,7 +17,9 @@ The backend and the web app are not part of this repository.
 - **`ElvraVault`**: users deposit supported tokens (directly or with an EIP-2612 permit), and the vault credits the amount it actually received. An operator key can pay withdrawals and burn deposited $ELVRA, but only once per id and only up to a per-token daily limit, so a leaked operator key can drain at most one day's limit. The owner (a two-step-transfer owner, meant to be a multisig) can pause, configure tokens and limits, and sweep funds to the treasury. Deposits are credited to accounts offchain, so the vault is custodial: the owner key is the one that must be protected.
 - **`ReceiptRegistry`**: every billed event (a rental or an output) becomes a receipt. Receipts are grouped per period into a Merkle tree, and the root is written once, after the period has ended, and can never be changed. `verify()` checks a receipt against it.
 - **`ElvraToken`**: a plain ERC-20 with a fixed supply minted once at deployment. It has no owner, no minting and no admin functions.
-- `contracts/test/`: test-only mocks (a stablecoin with EIP-2612 and EIP-3009, and a Chainlink-style price feed). They are never deployed to a public network.
+- **`UsagePool`**: holds the fixed Usage Pool of $ELVRA and pays it out as rebates for paid compute. Every week one Merkle root of (account, amount) rebates is posted with the network's cumulative paid usage, and the contract refuses any root that would pay more than the era schedule allows: era 1 lasts a set amount of usage at a set rate, each next era is twice as long at a quarter of the rate, so each era pays half of what is left. Epochs are consecutive, usage never goes back, and the pool can't promise more than it holds. Anyone can submit a claim; the tokens always go to the account in the leaf. Unclaimed rebates expire after 90 days and return to the pool. There is no function to take the pool out.
+- **`BurnEngine`**: holds the burn reserve (a share of margin, in USDG), buys $ELVRA on a DEX router with it and burns everything it buys. Each buy is capped per day and must ask for at least the price-feed amount minus the slippage allowance (at most 5%, whatever the owner sets); the engine also checks what actually arrived, so a faulty router can't under-deliver. There is no withdraw function: USDG that enters only leaves as a buy that ends in a burn.
+- `contracts/test/`: test-only mocks (a stablecoin with EIP-2612 and EIP-3009, a Chainlink-style price feed, and a fixed-rate swap router). They are never deployed to a public network.
 
 ```bash
 npm install
@@ -34,7 +36,16 @@ npm run node -w contracts
 npm run deploy:local -w contracts
 ```
 
-For any EVM testnet, set `TESTNET_RPC_URL` and `DEPLOYER_PRIVATE_KEY` (Hardhat keystore or env), then run `npx hardhat run scripts/deploy.ts --network testnet` from `contracts/`. The deploy script refuses to create the token on a public network unless `DEPLOY_ELVRA_TOKEN=1` is set.
+For any EVM testnet, set `TESTNET_RPC_URL` and `DEPLOYER_PRIVATE_KEY` (Hardhat keystore or env), then run `npx hardhat run scripts/deploy.ts --network testnet` from `contracts/`. The deploy script refuses to create the token on a public network unless `DEPLOY_ELVRA_TOKEN=1` is set, and needs `SWAP_ROUTER_ADDRESS` and `ELVRA_PRICE_FEED` for the burn engine.
+
+## The flywheel
+
+Elvra's token loop runs on usage, not printing: no emission and no staking yield.
+
+1. **Use:** GPU seconds and outputs are billed, and every billed event becomes a sealed receipt.
+2. **Earn:** paid credits earn $ELVRA from the fixed Usage Pool (`UsagePool`), at most 10% of what was paid.
+3. **Lock:** locking $ELVRA lowers compute prices; discounts come out of a capped share of margin.
+4. **Burn:** $ELVRA spent on compute is burned through the vault, and a share of margin buys $ELVRA and burns it (`BurnEngine`).
 
 ## Receipt verifier
 

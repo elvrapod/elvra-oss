@@ -60,12 +60,38 @@ if (!priceFeed) {
 await vault.write.configureToken([elvra, true, parseEther("100"), parseEther("100000")]);
 await vault.write.setPayoutLimit([elvra, parseEther(process.env.ELVRA_PAYOUT_LIMIT ?? "1000000")]);
 await vault.write.setBurnLimit([elvra, parseEther(process.env.ELVRA_BURN_LIMIT ?? "1000000")]);
+
+// Flywheel phase 2: the Usage Pool (rebates) and the Burn Engine (burn reserve).
+// Pool: era 1 = LOOP_ERA1_CREDITS credits at LOOP_ERA1_RATE $ELVRA each; claims stay open 90 days.
+const era1Ucr = BigInt(process.env.LOOP_ERA1_CREDITS ?? "5000000") * 1_000_000n;
+const era1Rate = parseEther(process.env.LOOP_ERA1_RATE ?? "10");
+const usagePool = await viem.deployContract("UsagePool", [deployer.account.address, elvra, era1Ucr, era1Rate, 90n * 86_400n, operator]);
+if (isDev) {
+  // on a dev chain the deployer holds the supply: fund the pool with 10% of it
+  const tokenC = await viem.getContractAt("ElvraToken", elvra);
+  const supply = await tokenC.read.totalSupply();
+  await tokenC.write.transfer([usagePool.address, supply / 10n]);
+}
+// Engine: buys on a DEX router. A dev chain gets a mock router that sells $ELVRA at the feed price.
+let router = process.env.SWAP_ROUTER_ADDRESS ? getAddress(process.env.SWAP_ROUTER_ADDRESS) : undefined;
+if (!router) {
+  if (!isDev) throw new Error("Set SWAP_ROUTER_ADDRESS (the DEX router the burn engine buys through) for a non-dev network.");
+  const price8 = BigInt(Math.round(Number(process.env.ELVRA_PRICE_USD ?? "0.042") * 1e8));
+  const mockRouter = await viem.deployContract("MockRouter", [(10n ** 18n * 10n ** 8n * 10n ** 18n) / (price8 * 10n ** 6n)]);
+  const tokenC = await viem.getContractAt("ElvraToken", elvra);
+  await tokenC.write.transfer([mockRouter.address, parseEther("10000000")]);
+  router = mockRouter.address;
+}
+const burnEngine = await viem.deployContract("BurnEngine", [
+  deployer.account.address, usdg, 6, elvra, router, priceFeed, BigInt(process.env.ELVRA_PRICE_MAX_AGE_SEC ?? "3600"),
+  parseUnits(process.env.BURN_DAILY_CAP_USDG ?? "5000", 6), BigInt(process.env.BURN_MAX_SLIPPAGE_BPS ?? "100"), operator,
+]);
 const startBlock = await pub.getBlockNumber();
 
-const out = { network: networkName, chainId, vault: vault.address, usdg, usdgDecimals: 6, registry: registry.address, elvra, priceFeed, operator, payoutLimit: payoutLimit.toString(), startBlock: startBlock.toString(), deployer: deployer.account.address, at: new Date().toISOString() };
+const out = { network: networkName, chainId, vault: vault.address, usdg, usdgDecimals: 6, registry: registry.address, elvra, priceFeed, usagePool: usagePool.address, burnEngine: burnEngine.address, router, operator, payoutLimit: payoutLimit.toString(), startBlock: startBlock.toString(), deployer: deployer.account.address, at: new Date().toISOString() };
 mkdirSync(new URL("../deployments/", import.meta.url), { recursive: true });
 writeFileSync(new URL(`../deployments/${networkName}.json`, import.meta.url), JSON.stringify(out, null, 2));
 
 console.log(`\nElvraVault ${vault.address} (chain ${chainId}, block ${startBlock})\n\nBackend env:\n`);
-console.log(`CHAIN_ID=${chainId}\nCHAIN_RPC_URL=${isDev ? "http://127.0.0.1:8545" : "<your RPC URL>"}\nVAULT_ADDRESS=${vault.address}\nVAULT_START_BLOCK=${startBlock}\nUSDG_ADDRESS=${usdg}\nUSDG_DECIMALS=6\nRECEIPT_REGISTRY_ADDRESS=${registry.address}\nELVRA_ADDRESS=${elvra}\nELVRA_PRICE_FEED=${priceFeed}`);
+console.log(`CHAIN_ID=${chainId}\nCHAIN_RPC_URL=${isDev ? "http://127.0.0.1:8545" : "<your RPC URL>"}\nVAULT_ADDRESS=${vault.address}\nVAULT_START_BLOCK=${startBlock}\nUSDG_ADDRESS=${usdg}\nUSDG_DECIMALS=6\nRECEIPT_REGISTRY_ADDRESS=${registry.address}\nELVRA_ADDRESS=${elvra}\nELVRA_PRICE_FEED=${priceFeed}\nUSAGE_POOL_ADDRESS=${usagePool.address}\nBURN_ENGINE_ADDRESS=${burnEngine.address}`);
 console.log(`\nOperator (sealer + payouts): ${operator}${process.env.RELAYER_ADDRESS ? "" : " (the deployer: set RELAYER_ADDRESS to your relayer)"} · payout limit ${process.env.PAYOUT_LIMIT_USDG ?? "2000"} USDG/day`);
