@@ -18,7 +18,7 @@ The backend and the web app are not part of this repository.
 - **`ReceiptRegistry`**: every billed event (a rental or an output) becomes a receipt. Receipts are grouped per period into a Merkle tree, and the root is written once, after the period has ended, and can never be changed. `verify()` checks a receipt against it.
 - **`ElvraToken`**: a plain ERC-20 with a fixed supply minted once at deployment. It has no owner, no minting and no admin functions.
 - **`UsagePool`**: holds the fixed Usage Pool of $ELVRA and pays it out as rebates for paid compute. Every week one Merkle root of (account, amount) rebates is posted with the network's cumulative paid usage, and the contract refuses any root that would pay more than the era schedule allows: era 1 lasts a set amount of usage at a set rate, each next era is twice as long at a quarter of the rate, so each era pays half of what is left. Epochs are consecutive, usage never goes back, and the pool can't promise more than it holds. Anyone can submit a claim; the tokens always go to the account in the leaf. Unclaimed rebates expire after 90 days and return to the pool. There is no function to take the pool out.
-- **`BurnEngine`**: holds the burn reserve (35% of margin, in USDG), buys $ELVRA on a DEX router with it and burns everything it buys. Each buy is capped per day and must ask for at least the price-feed amount minus the slippage allowance (at most 5%, whatever the owner sets); the engine also checks what actually arrived, so a faulty router can't under-deliver. There is no withdraw function: USDG that enters only leaves as a buy that ends in a burn.
+- **`BurnEngine`**: holds the burn reserve (25% of margin, in USDG), buys $ELVRA on a DEX router with it and burns everything it buys. Each buy is capped per day and must ask for at least the price-feed amount minus the slippage allowance (at most 5%, whatever the owner sets); the engine also checks what actually arrived, so a faulty router can't under-deliver. There is no withdraw function: USDG that enters only leaves as a buy that ends in a burn.
 - `contracts/test/`: test-only mocks (a stablecoin with EIP-2612 and EIP-3009, a Chainlink-style price feed, and a fixed-rate swap router). They are never deployed to a public network.
 
 ```bash
@@ -51,9 +51,9 @@ Elvra keeps a small margin on every GPU second and every output, and splits it t
 
 | Share | Goes to |
 |---|---|
-| 45% | **Compute Fund**: the free outputs $ELVRA holders make every day, and running the rack (GPUs that fail to start, support, infrastructure) |
-| 35% | **Buy & burn**: buys $ELVRA on the market and burns it (`BurnEngine`) |
-| 20% | **Builders**: rewards for the people and agents who bring paid usage |
+| 60% | **Compute Fund**: the free outputs $ELVRA holders make every day, and running the rack (GPUs that fail to start, support, infrastructure) |
+| 25% | **Buy & burn**: buys $ELVRA on the market and burns it (`BurnEngine`) |
+| 15% | **Builders**: rewards for the people and agents who bring paid usage |
 
 ## Receipt verifier
 
