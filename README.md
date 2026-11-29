@@ -53,7 +53,7 @@ Elvra keeps a small margin on every GPU second and every output, and splits it t
 |---|---|
 | 60% | **Compute Fund**: the free outputs $ELVRA holders make every day, and running the rack (GPUs that fail to start, support, infrastructure) |
 | 25% | **Buy & burn**: buys $ELVRA on the market and burns it (`BurnEngine`) |
-| 15% | **Builders**: rewards for the people and agents who bring paid usage |
+| 15% | **Partners**: rewards for the people and agents who bring paid usage |
 
 ## Receipt verifier
 
