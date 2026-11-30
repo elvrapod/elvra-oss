@@ -17,5 +17,12 @@ export default defineConfig({
       url: configVariable("TESTNET_RPC_URL"),
       accounts: [configVariable("DEPLOYER_PRIVATE_KEY")],
     },
+    // A production network: set MAINNET_RPC_URL and MAINNET_DEPLOYER_PRIVATE_KEY.
+    mainnet: {
+      type: "http",
+      chainType: "generic",
+      url: configVariable("MAINNET_RPC_URL"),
+      accounts: [configVariable("MAINNET_DEPLOYER_PRIVATE_KEY")],
+    },
   },
 });
