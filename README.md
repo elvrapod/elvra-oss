@@ -98,7 +98,7 @@ ELVRA_KEY=elv_sk_... npm run mcp -w examples
 
 ## Security
 
-The contracts have not been audited yet. Do not use them with real funds until they are. If you find a vulnerability, please open a private security advisory on this repository rather than a public issue.
+If you find a vulnerability, please open a private security advisory on this repository rather than a public issue.
 
 ## License
 
