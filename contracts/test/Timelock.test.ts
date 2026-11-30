@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { network } from "hardhat";
+import { encodeFunctionData, getAddress, keccak256, parseAbi, parseEther, parseUnits, toHex, zeroHash } from "viem";
+import { handOffToTimelock } from "../scripts/handoff.ts";
+
+const { viem, networkHelpers } = await network.create();
+const U = (n: string) => parseUnits(n, 6);
+const DELAY = 2n * 86_400n;
+const VAULT_ABI = parseAbi(["function setPayoutLimit(address token, uint256 limit)", "function unpause()"]);
+
+async function setup() {
+  const [deployer, multisig, guardian, alice, stranger] = await viem.getWalletClients();
+  const usdg = await viem.deployContract("MockUSDG");
+  const vault = await viem.deployContract("ElvraVault", [deployer.account.address]);
+  await vault.write.configureToken([usdg.address, true, U("5"), U("1000")]);
+  const registry = await viem.deployContract("ReceiptRegistry", [deployer.account.address, deployer.account.address]);
+  const token = await viem.deployContract("ElvraToken", [deployer.account.address, parseEther("1000000")]);
+  const pool = await viem.deployContract("UsagePool", [deployer.account.address, token.address, 10_000_000n, parseEther("10"), 90n * 86_400n, deployer.account.address]);
+
+  const timelock = await handOffToTimelock(viem as never, {
+    owned: [
+      { name: "ElvraVault", address: vault.address, guarded: true },
+      { name: "ReceiptRegistry", address: registry.address },
+      { name: "UsagePool", address: pool.address, guarded: true },
+    ],
+    guardian: guardian.account.address,
+    delaySec: DELAY,
+    owners: [multisig.account.address],
+    deployer: deployer.account.address,
+  });
+  const tl = await viem.getContractAt("ElvraTimelock", timelock);
+  const tlAsMultisig = await viem.getContractAt("ElvraTimelock", timelock, { client: { wallet: multisig } });
+  const tlAsDeployer = await viem.getContractAt("ElvraTimelock", timelock, { client: { wallet: deployer } });
+  const vaultAs = async (w: typeof deployer) => viem.getContractAt("ElvraVault", vault.address, { client: { wallet: w } });
+  return { deployer, multisig, guardian, alice, stranger, usdg, vault, registry, pool, tl, tlAsMultisig, tlAsDeployer, vaultAs };
+}
+
+describe("Timelock handoff and guardian", () => {
+  it("leaves every contract owned by the timelock and the deployer with no power", async () => {
+    const { deployer, multisig, vault, registry, pool, tl, usdg } = await networkHelpers.loadFixture(setup);
+    for (const c of [vault, registry, pool]) assert.equal(getAddress(await c.read.owner()), getAddress(tl.address));
+    assert.equal(await tl.read.getMinDelay(), DELAY);
+    const roles = await Promise.all([tl.read.PROPOSER_ROLE(), tl.read.EXECUTOR_ROLE(), tl.read.CANCELLER_ROLE(), tl.read.DEFAULT_ADMIN_ROLE()]);
+    for (const r of roles) assert.equal(await tl.read.hasRole([r, deployer.account.address]), false);
+    for (const r of roles.slice(0, 3)) assert.equal(await tl.read.hasRole([r, multisig.account.address]), true);
+    // the deployer can't touch the vault any more
+    await viem.assertions.revertWithCustomError(vault.write.setPayoutLimit([usdg.address, U("1")]), vault, "OwnableUnauthorizedAccount");
+  });
+
+  it("runs an owner change only after the delay, and only when the owners scheduled it", async () => {
+    const { usdg, vault, tl, tlAsMultisig, tlAsDeployer } = await networkHelpers.loadFixture(setup);
+    const data = encodeFunctionData({ abi: VAULT_ABI, functionName: "setPayoutLimit", args: [usdg.address, U("5000")] });
+    const salt = keccak256(toHex("raise-limit"));
+    // the old deployer key can't even propose
+    await viem.assertions.revertWithCustomError(tlAsDeployer.write.schedule([vault.address, 0n, data, zeroHash, salt, DELAY]), tl, "AccessControlUnauthorizedAccount");
+    // a shorter delay than the minimum is refused
+    await viem.assertions.revertWithCustomError(tlAsMultisig.write.schedule([vault.address, 0n, data, zeroHash, salt, DELAY - 1n]), tl, "TimelockInsufficientDelay");
+    await tlAsMultisig.write.schedule([vault.address, 0n, data, zeroHash, salt, DELAY]);
+    // too early
+    await viem.assertions.revertWithCustomError(tlAsMultisig.write.execute([vault.address, 0n, data, zeroHash, salt]), tl, "TimelockUnexpectedOperationState");
+    await networkHelpers.time.increase(DELAY);
+    await tlAsMultisig.write.execute([vault.address, 0n, data, zeroHash, salt]);
+    assert.equal(await vault.read.payoutLimit([usdg.address]), U("5000"));
+  });
+
+  it("lets the guardian pause at once, but not resume, and nobody else pause", async () => {
+    const { guardian, stranger, vault, pool, tlAsMultisig, vaultAs } = await networkHelpers.loadFixture(setup);
+    const asStranger = await vaultAs(stranger);
+    await viem.assertions.revertWithCustomError(asStranger.write.pause(), vault, "NotGuardian");
+    const asGuardian = await vaultAs(guardian);
+    await asGuardian.write.pause();
+    assert.equal(await vault.read.paused(), true);
+    await viem.assertions.revertWithCustomError(asGuardian.write.unpause(), vault, "OwnableUnauthorizedAccount");
+    const poolAsGuardian = await viem.getContractAt("UsagePool", pool.address, { client: { wallet: guardian } });
+    await poolAsGuardian.write.pause();
+    assert.equal(await pool.read.paused(), true);
+    // resuming goes through the timelock
+    const data = encodeFunctionData({ abi: VAULT_ABI, functionName: "unpause" });
+    const salt = keccak256(toHex("resume"));
+    await tlAsMultisig.write.schedule([vault.address, 0n, data, zeroHash, salt, DELAY]);
+    await networkHelpers.time.increase(DELAY);
+    await tlAsMultisig.write.execute([vault.address, 0n, data, zeroHash, salt]);
+    assert.equal(await vault.read.paused(), false);
+  });
+
+  it("keeps deposits stopped while paused", async () => {
+    const { guardian, alice, usdg, vault, vaultAs } = await networkHelpers.loadFixture(setup);
+    await usdg.write.mint([alice.account.address, U("100")]);
+    const usdgAlice = await viem.getContractAt("MockUSDG", usdg.address, { client: { wallet: alice } });
+    await usdgAlice.write.approve([vault.address, U("50")]);
+    await (await vaultAs(guardian)).write.pause();
+    await viem.assertions.revertWithCustomError((await vaultAs(alice)).write.deposit([usdg.address, U("50")]), vault, "EnforcedPause");
+  });
+});

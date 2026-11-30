@@ -5,8 +5,8 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC20Permit} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Permit.sol";
 import {ERC20Burnable} from "@openzeppelin/contracts/token/ERC20/extensions/ERC20Burnable.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {Ownable, Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
-import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {Guarded} from "./Guarded.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 /// @title ElvraVault
@@ -14,7 +14,7 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 ///         and credits the depositing wallet's account. Funds are swept to the treasury (a Safe).
 /// @dev Credits are computed off-chain from the `received` amount, which is measured as a balance
 ///      difference so fee-on-transfer tokens can never over-credit.
-contract ElvraVault is Ownable2Step, Pausable, ReentrancyGuard {
+contract ElvraVault is Guarded, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     struct TokenConfig {
@@ -156,11 +156,4 @@ contract ElvraVault is Ownable2Step, Pausable, ReentrancyGuard {
         emit PayoutLimitChanged(token, limit);
     }
 
-    function pause() external onlyOwner {
-        _pause();
-    }
-
-    function unpause() external onlyOwner {
-        _unpause();
-    }
 }

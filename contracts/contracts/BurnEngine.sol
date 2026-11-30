@@ -4,8 +4,8 @@ pragma solidity ^0.8.28;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ERC20Burnable} from "@openzeppelin/contracts/token/ERC20/extensions/ERC20Burnable.sol";
-import {Ownable, Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
-import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {Guarded} from "./Guarded.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 interface ISwapRouter {
@@ -26,7 +26,7 @@ interface IPriceFeed {
 ///
 ///         Guards: a daily cap on USDG spent, and every buy must ask for at least the price-feed
 ///         amount minus `maxSlippageBps`, so the operator cannot buy at a bad price on purpose.
-contract BurnEngine is Ownable2Step, Pausable, ReentrancyGuard {
+contract BurnEngine is Guarded, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     uint256 public constant MAX_SLIPPAGE_CAP_BPS = 500; // the owner can never allow more than 5%
@@ -155,11 +155,4 @@ contract BurnEngine is Ownable2Step, Pausable, ReentrancyGuard {
         emit OperatorChanged(o);
     }
 
-    function pause() external onlyOwner {
-        _pause();
-    }
-
-    function unpause() external onlyOwner {
-        _unpause();
-    }
 }

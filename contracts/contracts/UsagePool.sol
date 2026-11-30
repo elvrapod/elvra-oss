@@ -3,8 +3,8 @@ pragma solidity ^0.8.28;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {Ownable, Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
-import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {Guarded} from "./Guarded.sol";
 import {MerkleProof} from "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
 
 /// @title UsagePool
@@ -20,7 +20,7 @@ import {MerkleProof} from "@openzeppelin/contracts/utils/cryptography/MerkleProo
 ///         to the pool. Nobody can withdraw the pool: tokens leave only through claims.
 /// @dev Usage is in µcr (1 credit = 1e6 µcr). Leaves are keccak256(bytes.concat(keccak256(
 ///      abi.encode(epoch, account, amount)))), the OpenZeppelin StandardMerkleTree convention.
-contract UsagePool is Ownable2Step, Pausable {
+contract UsagePool is Guarded {
     using SafeERC20 for IERC20;
 
     uint256 public constant UCR_PER_CREDIT = 1e6;
@@ -170,11 +170,4 @@ contract UsagePool is Ownable2Step, Pausable {
 
     // ------------------------------------------------------------------ safety
 
-    function pause() external onlyOwner {
-        _pause();
-    }
-
-    function unpause() external onlyOwner {
-        _unpause();
-    }
 }
