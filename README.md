@@ -2,6 +2,8 @@
 
 Elvra is an onchain GPU cloud: rent GPUs billed by the second, pay per output for hosted models, and let agents pay on their own. **Coming soon.**
 
+Website: [elvrapod.run](https://elvrapod.run) · X: [@elvrapod](https://x.com/elvrapod)
+
 This repository holds the parts of Elvra that you should not have to take on trust:
 
 | Folder | What it is |
