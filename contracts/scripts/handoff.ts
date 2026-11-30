@@ -9,7 +9,8 @@
  *      every role away from the deployer, including the timelock's admin role.
  *
  * Afterwards nobody can change a contract without scheduling it onchain and waiting out the delay,
- * and the deployer key has no power left. The guardian can still pause at once.
+ * and the deployer key has no power left. The guardian can still pause at once, and can cancel a
+ * scheduled change during the delay: if an owner key is ever stolen, a sweep it schedules never runs.
  */
 import { encodeFunctionData, getAddress, keccak256, parseAbi, toHex, zeroHash, type Address } from "viem";
 
@@ -30,8 +31,10 @@ export interface HandoffOptions {
   guardian: Address;
   /** The timelock's delay, in seconds. */
   delaySec: bigint;
-  /** Who may propose, execute and cancel (a multisig on mainnet). */
+  /** Who may propose, execute and cancel (a multisig, or one wallet). */
   owners: Address[];
+  /** Who may only cancel scheduled changes (the guardian), as a check on a stolen owner key. */
+  cancellers?: Address[];
   deployer: Address;
 }
 
@@ -70,6 +73,7 @@ export async function handOffToTimelock(viem: Viem, o: HandoffOptions) {
   ]);
   const owners = o.owners.map((a) => getAddress(a));
   for (const a of owners) for (const r of [PROPOSER, EXECUTOR, CANCELLER]) await wait(await tl.write.grantRole([r, a]));
+  for (const a of (o.cancellers ?? []).map((x) => getAddress(x))) if (!owners.includes(a)) await wait(await tl.write.grantRole([CANCELLER, a]));
   if (!owners.includes(me)) for (const r of [PROPOSER, EXECUTOR, CANCELLER]) await wait(await tl.write.revokeRole([r, me]));
   await wait(await tl.write.renounceRole([ADMIN, me]));
 

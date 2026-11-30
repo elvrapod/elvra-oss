@@ -27,6 +27,7 @@ async function setup() {
     guardian: guardian.account.address,
     delaySec: DELAY,
     owners: [multisig.account.address],
+    cancellers: [guardian.account.address],
     deployer: deployer.account.address,
   });
   const tl = await viem.getContractAt("ElvraTimelock", timelock);
@@ -82,6 +83,22 @@ describe("Timelock handoff and guardian", () => {
     await networkHelpers.time.increase(DELAY);
     await tlAsMultisig.write.execute([vault.address, 0n, data, zeroHash, salt]);
     assert.equal(await vault.read.paused(), false);
+  });
+
+  it("lets the guardian cancel a scheduled change, and nothing else on the timelock", async () => {
+    const { guardian, usdg, vault, tl, tlAsMultisig } = await networkHelpers.loadFixture(setup);
+    const SWEEP = parseAbi(["function sweep(address token, address to, uint256 amount)"]);
+    const data = encodeFunctionData({ abi: SWEEP, functionName: "sweep", args: [usdg.address, guardian.account.address, 1n] });
+    const salt = keccak256(toHex("stolen-key-sweep"));
+    await tlAsMultisig.write.schedule([vault.address, 0n, data, zeroHash, salt, DELAY]);
+    const id = await tl.read.hashOperation([vault.address, 0n, data, zeroHash, salt]);
+    const tlAsGuardian = await viem.getContractAt("ElvraTimelock", tl.address, { client: { wallet: guardian } });
+    // the guardian can't propose or execute
+    await viem.assertions.revertWithCustomError(tlAsGuardian.write.schedule([vault.address, 0n, data, zeroHash, keccak256(toHex("x")), DELAY]), tl, "AccessControlUnauthorizedAccount");
+    await tlAsGuardian.write.cancel([id]);
+    assert.equal(await tl.read.isOperation([id]), false);
+    await networkHelpers.time.increase(DELAY);
+    await viem.assertions.revertWithCustomError(tlAsMultisig.write.execute([vault.address, 0n, data, zeroHash, salt]), tl, "TimelockUnexpectedOperationState");
   });
 
   it("keeps deposits stopped while paused", async () => {

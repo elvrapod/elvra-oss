@@ -103,7 +103,8 @@ let timelock: Address | null = null;
 const guardian = process.env.GUARDIAN ? getAddress(process.env.GUARDIAN) : null;
 if (!testTokens || process.env.TIMELOCK_DELAY_SEC) {
   const owners = (process.env.OWNER_MULTISIG ?? "").split(",").filter(Boolean).map((a) => getAddress(a));
-  if (!testTokens && (!owners.length || !guardian)) throw new Error("A real network needs OWNER_MULTISIG (the Safe that will own the timelock) and GUARDIAN (who may pause at once).");
+  if (!testTokens && (!owners.length || !guardian)) throw new Error("A real network needs OWNER_MULTISIG (a Safe or one wallet that will own the timelock) and GUARDIAN (who may pause at once and cancel scheduled changes).");
+  if (guardian && owners.includes(guardian)) throw new Error("GUARDIAN must be a different wallet from the owner: it is the check on a stolen owner key.");
   timelock = await handOffToTimelock(viem as never, {
     owned: [
       { name: "ElvraVault", address: vault.address, guarded: true },
@@ -114,6 +115,7 @@ if (!testTokens || process.env.TIMELOCK_DELAY_SEC) {
     guardian: guardian ?? deployer.account.address,
     delaySec: BigInt(process.env.TIMELOCK_DELAY_SEC ?? 172_800),
     owners: owners.length ? owners : [deployer.account.address],
+    cancellers: guardian ? [guardian] : [],
     deployer: deployer.account.address,
   });
   console.log(`Timelock ${timelock} now owns every contract (delay ${process.env.TIMELOCK_DELAY_SEC ?? 172_800}s, guardian ${guardian ?? deployer.account.address})`);
