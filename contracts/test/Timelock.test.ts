@@ -109,4 +109,33 @@ describe("Timelock handoff and guardian", () => {
     await (await vaultAs(guardian)).write.pause();
     await viem.assertions.revertWithCustomError((await vaultAs(alice)).write.deposit([usdg.address, U("50")]), vault, "EnforcedPause");
   });
+
+  it("one batch accepts a new token and sets its payout limit; a burn is then a capped payout to 0x…dEaD", async () => {
+    const { deployer, vault, tlAsMultisig } = await setup();
+    const tok = await viem.deployContract("MockUSDG"); // a plain ERC-20 with no burn(), like a launchpad token
+    const abi = parseAbi(["function configureToken(address token, bool allowed, uint128 minAmount, uint128 maxAmount)", "function setPayoutLimit(address token, uint256 limit)", "function setOperator(address newOperator)"]);
+    const payloads = [
+      encodeFunctionData({ abi, functionName: "configureToken", args: [tok.address, true, U("100"), U("20000")] }),
+      encodeFunctionData({ abi, functionName: "setPayoutLimit", args: [tok.address, U("1000")] }),
+      // test only: name a local operator (on mainnet the relayer already is one)
+      encodeFunctionData({ abi, functionName: "setOperator", args: [deployer.account.address] }),
+    ];
+    const targets = [vault.address, vault.address, vault.address], values = [0n, 0n, 0n], salt = keccak256(toHex("accept token"));
+    await tlAsMultisig.write.scheduleBatch([targets, values, payloads, zeroHash, salt, DELAY]);
+    await assert.rejects(tlAsMultisig.write.executeBatch([targets, values, payloads, zeroHash, salt])); // not before 48 hours
+    await networkHelpers.time.increase(Number(DELAY));
+    await tlAsMultisig.write.executeBatch([targets, values, payloads, zeroHash, salt]);
+    const [allowed, min, max] = await vault.read.tokens([tok.address]);
+    assert.deepEqual([allowed, min, max], [true, U("100"), U("20000")]);
+    // a deposit, then a "burn": the operator sends it to the dead address under a burn id, once
+    await tok.write.mint([deployer.account.address, U("500")]);
+    await tok.write.approve([vault.address, U("500")]);
+    await vault.write.deposit([tok.address, U("500")]);
+    const dead = "0x000000000000000000000000000000000000dEaD";
+    const id = keccak256(toHex("burn:2026-12-03T10:00"));
+    await vault.write.payout([tok.address, dead, U("200"), id]);
+    assert.equal(await tok.read.balanceOf([dead]), U("200"));
+    await assert.rejects(vault.write.payout([tok.address, dead, U("200"), id])); // the same burn never twice
+    await assert.rejects(vault.write.payout([tok.address, dead, U("900"), keccak256(toHex("x"))])); // over the day's limit
+  });
 });

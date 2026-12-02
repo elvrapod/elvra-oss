@@ -1,6 +1,6 @@
 # Elvra · open source
 
-Elvra is an onchain GPU cloud: rent GPUs billed by the second, pay per output for hosted models, and let agents pay on their own. **Coming soon.**
+Elvra is an onchain GPU cloud: rent GPUs billed by the second, pay per output for hosted models, and let agents pay on their own. **Live, in early access.**
 
 Website: [elvrapod.run](https://elvrapod.run) · X: [@elvrapod](https://x.com/elvrapod)
 
@@ -9,10 +9,21 @@ This repository holds the parts of Elvra that you should not have to take on tru
 | Folder | What it is |
 |---|---|
 | [`contracts/`](contracts) | The smart contracts that hold deposits, seal usage receipts, define the $ELVRA token and run the flywheel (usage rebates and burns), with their tests. |
-| [`verifier/`](verifier) | A dependency-free browser script that checks any Elvra receipt against the root sealed onchain, plus tests that pin it to the reference implementation. |
+| [`verifier/`](verifier) | A dependency-free browser script that checks any Elvra receipt against the root sealed onchain, and `check.mjs`, a terminal tool that checks every recent sealed hour and every buyback-and-burn round against the chain. |
 | [`examples/`](examples) | Two agents: one pays per request with x402, one drives Elvra over MCP with an API key. |
 
 The backend and the web app are not part of this repository.
+
+## Deployed
+
+| Contract | Address |
+|---|---|
+| `ElvraVault` (deposits, refunds, burns) | `0xAE668DC493501B9f3A3B9D4b1494EAA5c7ccb213` |
+| `ReceiptRegistry` (hourly receipt roots) | `0x41f5f5c68F3898260d3043db96550b984eC822b3` |
+| `ElvraTimelock` (owner of both, 48-hour delay) | `0xf2276ba6bb34470358be88c2bd5bfa52d5f52021` |
+| $ELVRA token | `0x6854403c75ac007365D4C303e2B62f2132D03ee2` |
+
+The vault and the registry are this repository's code, owned by the timelock. $ELVRA was launched through a public launchpad as a plain ERC-20 with its whole supply in the launch pool, so `ElvraToken`, `UsagePool` and `BurnEngine` below are not deployed: the flywheel runs as buyback and burn instead (see below). The website's `/v1/config` names the network and its RPC.
 
 ## Contracts
 
@@ -45,17 +56,19 @@ For any EVM testnet, set `TESTNET_RPC_URL` and `DEPLOYER_PRIVATE_KEY` (Hardhat k
 
 Elvra's token loop runs on usage, not printing: no emission and no staking yield.
 
-1. **Use:** GPU seconds and outputs are billed, and every billed event becomes a sealed receipt.
-2. **Earn:** paid credits earn $ELVRA from the fixed Usage Pool (`UsagePool`), at most 10% of what was paid.
-3. **Hold:** holding $ELVRA unlocks free images and videos every day, paid from the Compute Fund.
-4. **Burn:** $ELVRA spent on compute is burned through the vault, and a share of margin buys $ELVRA and burns it (`BurnEngine`).
+1. **Use:** GPU seconds and outputs are billed, and every billed event becomes a receipt sealed onchain each hour.
+2. **Set aside:** 25% of the margin on paid usage goes to the buyback reserve, counted from those receipts.
+3. **Burn:** the reserve, plus the creator fees from the token's launch pool, buys $ELVRA on the market and sends it to a burn address (`0x…dEaD`) in public rounds. Paying for credits with $ELVRA (next) burns the tokens behind used credits the same way, through the vault's capped, once-per-id payout.
+4. **Hold:** holding $ELVRA unlocks free images and videos every day, paid from the Compute Fund.
+
+Every round is a transfer to the burn address, so it can be checked without trusting Elvra: `verifier/check.mjs burns` opens each round's transaction and reads the burn address's balance from the chain.
 
 Elvra keeps a small margin on every GPU second and every output, and splits it the same way every time:
 
 | Share | Goes to |
 |---|---|
 | 60% | **Compute Fund**: the free outputs $ELVRA holders make every day, and running the rack (GPUs that fail to start, support, infrastructure) |
-| 25% | **Buy & burn**: buys $ELVRA on the market and burns it (`BurnEngine`) |
+| 25% | **Buy & burn**: buys $ELVRA on the market and sends it to the burn address |
 | 15% | **Partners**: rewards for the people and agents who bring paid usage |
 
 ## Receipt verifier
@@ -78,6 +91,18 @@ It never trusts the Elvra API: the receipt fields and proof come from the API, b
   console.log(root === sealed.toLowerCase() ? "verified" : "mismatch");
 </script>
 ```
+
+From a terminal (Node 20+, no dependencies):
+
+```bash
+node verifier/check.mjs seals --last 6
+```
+
+```bash
+node verifier/check.mjs burns
+```
+
+`seals` rebuilds each recent hour's Merkle root from its receipt leaves and compares it with the root the registry holds onchain. `burns` finds each buyback-and-burn round's transfer to the burn address in its transaction and compares the burn address's balance with the total the API reports. Both read the chain through the RPC the API publishes; pass `--rpc URL` to use your own node instead.
 
 `verifier/src/` is the reference implementation (viem), and `npm test -w verifier` checks that the browser script matches it byte for byte.
 
